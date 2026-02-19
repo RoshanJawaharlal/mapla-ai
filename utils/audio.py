@@ -69,7 +69,8 @@ def _get_tts():
     return None
 
 
-def speak(text: str) -> None:
+# ✅ FIXED: Made speak async
+async def speak(text: str) -> None:
     """Speak *text* aloud with enhanced Jarvis-style voice."""
     engine = _get_tts()
     if engine is None:
@@ -77,15 +78,15 @@ def speak(text: str) -> None:
     
     try:
         if _tts_engine_type == "pyttsx3":
-            engine.say(text)
-            engine.runAndWait()
+            # Run pyttsx3 in thread to not block
+            await asyncio.to_thread(engine.say, text)
+            await asyncio.to_thread(engine.runAndWait)
         elif _tts_engine_type == "edge":
             # Run edge-tts asynchronously
-            import asyncio
-            asyncio.run(_speak_edge(text))
+            await _speak_edge(text)
         elif _tts_engine_type == "gtts":
-            # Run gTTS
-            _speak_gtts(text)
+            # Run gTTS in thread
+            await asyncio.to_thread(_speak_gtts, text)
     except Exception as exc:
         logger.warning("TTS error: %s", exc)
 
@@ -225,7 +226,8 @@ class VoiceAssistant:
             text = listen(timeout=1)
             if text and detect_wake_word(text, self.wake_words):
                 print_info("👋 Wake word detected!")
-                speak("Yes sir?")
+                # ✅ FIX: Use asyncio.run for async speak
+                asyncio.run(speak("Yes sir?"))
                 
                 # Listen for command
                 command = listen(timeout=5)
@@ -260,7 +262,7 @@ class AsyncVoiceAssistant:
             text = await asyncio.to_thread(listen, timeout=1)
             if text and detect_wake_word(text, self.wake_words):
                 print_info("👋 Wake word detected!")
-                await asyncio.to_thread(speak, "Yes sir?")
+                await speak("Yes sir?")  # ✅ Now this works because speak is async
                 
                 command = await asyncio.to_thread(listen, timeout=5)
                 if command:
@@ -276,34 +278,34 @@ class AsyncVoiceAssistant:
 # Easy-to-use functions
 # ---------------------------------------------------------------------------
 def say(text: str) -> None:
-    """Alias for speak()"""
-    speak(text)
+    """Alias for speak() - Note: This is sync, use asyncio.create_task for async"""
+    asyncio.create_task(speak(text))
 
 
-def get_voice_command() -> str | None:
-    """Get a single voice command"""
-    return listen()
+async def get_voice_command() -> str | None:
+    """Get a single voice command (async version)"""
+    return await asyncio.to_thread(listen)
 
 
 # ---------------------------------------------------------------------------
 # Test function
 # ---------------------------------------------------------------------------
-def test_voice():
+async def test_voice():
     """Test voice input and output"""
     print_info("Testing voice system...")
     
     # Test TTS
-    speak("Hello, I am Jarvis. Testing voice output.")
+    await speak("Hello, I am Jarvis. Testing voice output.")
     
     # Test STT
     print_info("Please say something...")
-    text = listen(timeout=5)
+    text = await asyncio.to_thread(listen, timeout=5)
     if text:
         print_info(f"You said: {text}")
-        speak(f"You said: {text}")
+        await speak(f"You said: {text}")
     else:
         print_error("No speech detected")
 
 
 if __name__ == "__main__":
-    test_voice()
+    asyncio.run(test_voice())

@@ -154,3 +154,67 @@ class CommandHistory:
 
     def __len__(self) -> int:
         return len(self._items)
+
+
+# Add to existing helpers.py
+
+import sqlite3
+import json
+from datetime import datetime
+
+class Memory:
+    """Simple SQLite memory"""
+    
+    def __init__(self, db_path="data/memory.db"):
+        self.db_path = db_path
+        self._init_db()
+    
+    def _init_db(self):
+        conn = sqlite3.connect(self.db_path)
+        c = conn.cursor()
+        c.execute('''
+            CREATE TABLE IF NOT EXISTS history (
+                id INTEGER PRIMARY KEY,
+                instruction TEXT,
+                plan TEXT,
+                result TEXT,
+                success INTEGER,
+                timestamp TEXT
+            )
+        ''')
+        conn.commit()
+        conn.close()
+    
+    def save(self, instruction: str, plan: dict, result: str, success: bool):
+        conn = sqlite3.connect(self.db_path)
+        c = conn.cursor()
+        c.execute('''
+            INSERT INTO history (instruction, plan, result, success, timestamp)
+            VALUES (?, ?, ?, ?, ?)
+        ''', (instruction, json.dumps(plan), result, success, datetime.now().isoformat()))
+        conn.commit()
+        conn.close()
+    
+    def recall(self, instruction: str, limit: int = 5) -> list:
+        conn = sqlite3.connect(self.db_path)
+        c = conn.cursor()
+        c.execute('''
+            SELECT instruction, plan, result, success, timestamp
+            FROM history
+            WHERE instruction LIKE ?
+            ORDER BY timestamp DESC
+            LIMIT ?
+        ''', (f'%{instruction}%', limit))
+        rows = c.fetchall()
+        conn.close()
+        
+        return [
+            {
+                "instruction": r[0],
+                "plan": json.loads(r[1]),
+                "result": r[2],
+                "success": bool(r[3]),
+                "timestamp": r[4]
+            }
+            for r in rows
+        ]
