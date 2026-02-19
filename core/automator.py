@@ -245,3 +245,30 @@ class Automator:
                 return await self.open_website(url)
 
         return f"[Automator] Could not determine an action from: '{instruction[:80]}'"
+# Add to Automator class
+
+async def execute_safe(self, action: dict, retries: int = 3) -> dict:
+    """Execute with retries and verification"""
+    
+    for attempt in range(retries):
+        try:
+            if action["type"] == "open_app":
+                result = await self.open_app(action["target"])
+            elif action["type"] == "type":
+                result = await self.type_text(action["content"])
+            else:
+                result = await self.execute(action["description"])
+            
+            # Verify if needed
+            if action.get("verify"):
+                verified = await self.vision.verify_action(action["verify"])
+                if verified:
+                    return {**result, "verified": True}
+            
+            return result
+            
+        except Exception as e:
+            logger.warning(f"Attempt {attempt+1} failed: {e}")
+            await asyncio.sleep(1)
+    
+    return {"error": f"Failed after {retries} attempts"}

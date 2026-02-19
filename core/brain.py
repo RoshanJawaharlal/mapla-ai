@@ -12,11 +12,13 @@ import os
 import asyncio
 import re
 from typing import TYPE_CHECKING
+from datetime import datetime  # ADDED for execution history
 
 from groq import Groq
 
 from core.router import Router, TaskCategory
 from core.world_ais import WorldAIs
+from core.planner import TaskPlanner  # ADDED - new planner module
 from utils.helpers import logger, truncate
 
 if TYPE_CHECKING:
@@ -62,6 +64,12 @@ class Brain:
         self._conversation: list[dict[str, str]] = [
             {"role": "system", "content": SYSTEM_PROMPT}
         ]
+        
+        # ============= NEW: Planner Integration =============
+        self.planner = TaskPlanner(self._world)
+        self.execution_history = []
+        # ====================================================
+        
         logger.info("Brain initialised (model=%s)", config.groq_model)
 
     # ------------------------------------------------------------------
@@ -160,12 +168,128 @@ class Brain:
         # --- Controller synthesis ---
         return await self._synthesise(user_input, category, subsystem_result)
 
+    # ============= NEW: Process complex multi-step instructions =============
+    async def process_complex(self, instruction: str) -> str:
+        """
+        Process complex multi-step instructions using the Task Planner
+        
+        Args:
+            instruction: Complex user instruction (e.g., "analyze sales data and create chart")
+            
+        Returns:
+            Result summary string
+        """
+        logger.info(f"Processing complex instruction: {instruction[:100]}...")
+        
+        try:
+            # 1. Create plan using DeepSeek
+            plan = await self.planner.create_plan(instruction)
+            logger.info(f"Created plan with {len(plan.get('steps', []))} steps")
+            
+            # 2. Execute each step
+            results = []
+            for step in plan.get("steps", []):
+                step_id = step.get("id", 0)
+                step_action = step.get("action", "")
+                step_type = step.get("type", "code")
+                step_verification = step.get("verification", "none")
+                
+                logger.info(f"Executing step {step_id}: {step_action}")
+                
+                # Route to appropriate handler based on step type
+                result = await self._execute_step_by_type(step_action, step_type)
+                results.append({
+                    "step_id": step_id,
+                    "action": step_action,
+                    "result": result
+                })
+                
+                # 3. Verify with vision if needed
+                if step_verification != "none":
+                    verified = await self._vision.verify_action(step_verification, timeout=5)
+                    if not verified:
+                        error_msg = f"Step {step_id} failed verification: {step_verification} not found"
+                        logger.warning(error_msg)
+                        return f"Task failed at step {step_id}: Could not verify '{step_verification}'"
+            
+            # 4. Store in execution history
+            self.execution_history.append({
+                "instruction": instruction,
+                "plan": plan,
+                "results": results,
+                "timestamp": datetime.now().isoformat(),
+                "success": True
+            })
+            
+            # 5. Return success message
+            return f"Successfully completed {len(plan.get('steps', []))} steps: {plan.get('goal', instruction)}"
+            
+        except Exception as exc:
+            logger.exception("Complex processing failed")
+            
+            # Store failure in history
+            self.execution_history.append({
+                "instruction": instruction,
+                "error": str(exc),
+                "timestamp": datetime.now().isoformat(),
+                "success": False
+            })
+            
+            return f"Failed to process complex instruction: {exc}"
+    
+    async def _execute_step_by_type(self, action: str, step_type: str) -> str:
+        """
+        Execute a step based on its type
+        
+        Args:
+            action: Description of what to do
+            step_type: Type of step (automation, code, analysis, vision, etc.)
+            
+        Returns:
+            Result string
+        """
+        if step_type == "automation":
+            # Use automator for physical actions
+            return await self._automator.execute(action)
+            
+        elif step_type == "code":
+            # Use Qwen for code generation
+            return await self._world.ask_code(action)
+            
+        elif step_type == "analysis":
+            # Use DeepSeek for analysis
+            return await self._world.ask_analysis(action)
+            
+        elif step_type == "vision":
+            # Use vision system
+            context = await self._vision.capture_and_read()
+            return context
+            
+        elif step_type == "explanation":
+            # Use Mistral for explanations
+            return await self._world.ask_explanation(action)
+            
+        else:
+            # Default to simple action handling
+            return await self._handle_action(action)
+    # ========================================================================
+
     # ------------------------------------------------------------------
     # Internal handlers
     # ------------------------------------------------------------------
     async def _handle_action(self, text: str) -> str:
         """Handle simple actions (open apps, search, type, etc.)."""
         lower = text.lower()
+
+        # ===== ADDED: YouTube/Google search improvement =====
+        if "youtube" in lower and "search" in lower:
+            query = text.replace("youtube", "").replace("search", "").replace("for", "").replace("open", "").strip()
+            if query:
+                logger.info(f"🎬 Searching YouTube for: {query}")
+                return await self._automator.search_youtube(query)
+            else:
+                return await self._automator.open_website("https://youtube.com")
+        # ====================================================
 
         # Direct app shortcuts
         app_map = {
@@ -242,3 +366,9 @@ class Brain:
 
         self._conversation.append({"role": "assistant", "content": answer})
         return answer
+
+    # ============= NEW: Get execution history =============
+    def get_execution_history(self, limit: int = 10) -> list:
+        """Get recent execution history"""
+        return self.execution_history[-limit:]
+    # ======================================================

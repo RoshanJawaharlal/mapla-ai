@@ -304,3 +304,28 @@ class VisionSystem:
         results.append(f"Active window: {win['title']}")
 
         return "Vision Test Results:\n  " + "\n  ".join(results)
+    
+    # Add to VisionSystem class
+
+async def verify_action(self, expected: str, timeout: int = 5) -> bool:
+    """Verify if expected text appears on screen"""
+    start = time.time()
+    while time.time() - start < timeout:
+        text = await self.extract_text()
+        if expected.lower() in text.lower():
+            logger.info(f"✅ Verified: {expected}")
+            return True
+        await asyncio.sleep(0.5)
+    
+    logger.warning(f"❌ Verification failed: {expected}")
+    return False
+
+async def wait_for_element(self, element: str, timeout: int = 10) -> bool:
+    """Wait for UI element to appear"""
+    start = time.time()
+    while time.time() - start < timeout:
+        found = await self.find_text_on_screen(element)
+        if found:
+            return True
+        await asyncio.sleep(0.5)
+    return False
